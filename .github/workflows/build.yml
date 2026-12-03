@@ -1,0 +1,87 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download Cyrillic fonts (Google Fonts, OFL)
+        run: |
+          set -e
+          mkdir -p app/src/main/assets/fonts
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/google/fonts /tmp/gfonts
+          cd /tmp/gfonts
+          git sparse-checkout set ofl/lobster ofl/pacifico ofl/marckscript ofl/russoone ofl/badscript \
+            ofl/philosopher ofl/yesevaone ofl/oranienbaum ofl/tenorsans ofl/marmelad ofl/underdog \
+            ofl/kurale ofl/alice ofl/neucha ofl/ruslandisplay
+          cd "$GITHUB_WORKSPACE"
+          for f in Lobster-Regular Pacifico-Regular MarckScript-Regular RussoOne-Regular BadScript-Regular \
+                   Philosopher-Regular YesevaOne-Regular Oranienbaum-Regular TenorSans-Regular Marmelad-Regular \
+                   Underdog-Regular Kurale-Regular Alice-Regular Neucha-Regular RuslanDisplay-Regular; do
+            p=$(find /tmp/gfonts/ofl -name "$f.ttf" | head -1)
+            if [ -n "$p" ]; then cp "$p" app/src/main/assets/fonts/; else echo "нет шрифта: $f"; fi
+          done
+          n=$(ls app/src/main/assets/fonts | wc -l)
+          echo "шрифтов найдено: $n"
+          ls app/src/main/assets/fonts
+          test "$n" -ge 10
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee build.log
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/*.apk out/Rin-zasolka.apk
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rin-zasolka-apk
+          path: out/Rin-zasolka.apk
+
+      - name: Publish APK to branch apk
+        run: |
+          cd out
+          git init -q -b apk
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add Rin-zasolka.apk
+          git commit -q -m "APK ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest out/Rin-zasolka.apk --title "Rin-zasolka" --notes "Готовый APK, собран из ${GITHUB_SHA::7}"
+
+      - name: Push build log to branch buildlog
+        if: always()
+        run: |
+          mkdir -p /tmp/bl && cp build.log /tmp/bl/build.log 2>/dev/null || echo "нет лога" > /tmp/bl/build.log
+          cd /tmp/bl
+          git init -q -b buildlog
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add build.log
+          git commit -q -m "log ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" buildlog
