@@ -46,6 +46,20 @@ public class MainActivity extends Activity {
 
     private static final String[] PRODUCTS = {"Мясо", "Рыба", "Сало"};
 
+    private static final String[] SPICES = {"Перец чёрный", "Чеснок", "Кориандр"};
+
+    /**
+     * Ориентиры по рецептам, % от веса продукта: перец, чеснок, кориандр.
+     * Мясо (буженина): перец и кориандр около 1 ч. л. на 1 кг (~0,2%), чеснок 5-6 зубчиков (~2,5%).
+     * Сало: перец около 2%, чеснок 2-3% (пол-головки на 1 кг и больше).
+     * Рыба: перец и кориандр совсем немного, чеснок необязателен (значения подобраны мягкими).
+     */
+    private static final double[][] SPICE_DEFAULT = {
+            {0.2, 2.5, 0.2},
+            {0.2, 1.0, 0.1},
+            {2.0, 2.5, 0.2}
+    };
+
     /** Кандидаты в шрифты: файл в assets/fonts. Берутся первые 10 найденных. */
     private static final String[] FONT_FILES = {
             "Lobster-Regular.ttf",
@@ -139,9 +153,13 @@ public class MainActivity extends Activity {
     private TextView saltNote;
     private View rowNitrite;
     private View rowTable;
-    private final TextView[] vals = new TextView[4];
-    private final float[] shown = new float[4];
-    private final ValueAnimator[] anims = new ValueAnimator[4];
+    private final TextView[] vals = new TextView[7];
+    private final float[] shown = new float[7];
+    private final ValueAnimator[] anims = new ValueAnimator[7];
+    private final double[] spicePct = new double[3];
+    private final EditText[] spiceEdits = new EditText[3];
+    private boolean suppressSpice = false;
+    private final TextView[] spiceResultLbl = new TextView[3];
 
     // ------------------------------------------------------------- жизненный цикл
 
@@ -158,8 +176,30 @@ public class MainActivity extends Activity {
         productIdx = clamp(prefs.getInt("product", 0), PRODUCTS.length);
         saltIdx = clamp(prefs.getInt("salt", SALT_NITRITE), 3);
         useKg = prefs.getBoolean("kg", true);
+        loadSpices();
 
         buildUi(false);
+    }
+
+    private void loadSpices() {
+        for (int i = 0; i < 3; i++) {
+            spicePct[i] = prefs.getFloat("sp_" + productIdx + "_" + i,
+                    (float) SPICE_DEFAULT[productIdx][i]);
+        }
+    }
+
+    private void saveSpice(int i) {
+        prefs.edit().putFloat("sp_" + productIdx + "_" + i, (float) spicePct[i]).apply();
+    }
+
+    private void refreshSpiceFields() {
+        suppressSpice = true;
+        for (int i = 0; i < 3; i++) {
+            if (spiceEdits[i] != null) {
+                spiceEdits[i].setText(num(spicePct[i], 2));
+            }
+        }
+        suppressSpice = false;
     }
 
     private static int clamp(int v, int size) {
@@ -301,7 +341,9 @@ public class MainActivity extends Activity {
         productCard.addView(chipRow(PRODUCTS, productIdx, 17, i -> {
             productIdx = i;
             prefs.edit().putInt("product", i).apply();
-            updateResult(false);
+            loadSpices();
+            refreshSpiceFields();
+            updateResult(true);
         }), mlp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 0, dp(8), 0, 0));
         col.addView(productCard, mlp(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -380,6 +422,79 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(12)));
         animated.add(saltCard);
 
+        // ---- специи
+        LinearLayout spiceCard = card();
+        spiceCard.addView(label("Специи, % от веса"));
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(6), 0, dp(2));
+
+            TextView name = tv(SPICES[i], 16, theme.text);
+            row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            EditText pe = new EditText(this);
+            pe.setText(num(spicePct[i], 2));
+            pe.setTextColor(theme.text);
+            pe.setTypeface(typeface);
+            pe.setTextSize(18);
+            pe.setGravity(Gravity.CENTER);
+            pe.setSingleLine(true);
+            pe.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            pe.setPadding(dp(8), dp(8), dp(8), dp(8));
+            GradientDrawable pbg = new GradientDrawable();
+            pbg.setCornerRadius(dp(12));
+            pbg.setColor(0x66000000);
+            pbg.setStroke(dp(1), theme.stroke);
+            pe.setBackground(pbg);
+            pe.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    if (suppressSpice) {
+                        return;
+                    }
+                    double v = 0;
+                    try {
+                        String t = s.toString().trim().replace(',', '.');
+                        if (!t.isEmpty() && !t.equals(".")) {
+                            v = Double.parseDouble(t);
+                        }
+                    } catch (NumberFormatException ignored) {
+                        v = 0;
+                    }
+                    if (Double.isNaN(v) || Double.isInfinite(v) || v < 0) {
+                        v = 0;
+                    }
+                    spicePct[k] = v;
+                    saveSpice(k);
+                    updateResult(true);
+                }
+            });
+            spiceEdits[i] = pe;
+            row.addView(pe, new LinearLayout.LayoutParams(dp(88), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView pct = tv("%", 16, theme.dim);
+            pct.setPadding(dp(8), 0, 0, 0);
+            row.addView(pct);
+            spiceCard.addView(row);
+        }
+        TextView spiceNote = tv("Ориентир по рецептам для выбранного продукта. Можно менять.", 12, theme.dim);
+        spiceCard.addView(spiceNote, mlp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(8), 0, 0));
+        col.addView(spiceCard, mlp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(12)));
+        animated.add(spiceCard);
+
         // ---- результат
         LinearLayout resultCard = card();
         resultCard.addView(label("Результат"));
@@ -398,20 +513,27 @@ public class MainActivity extends Activity {
         resultCard.addView(rowTable);
         resultCard.addView(rowSugar);
 
+        TextView[] spiceLbl = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            View sr = resultRow(SPICES[i], 4 + i, 22, true, spiceLbl, i);
+            spiceResultLbl[i] = spiceLbl[i];
+            resultCard.addView(sr);
+        }
+
         View divider = new View(this);
         divider.setBackgroundColor(theme.stroke);
         resultCard.addView(divider, mlp(ViewGroup.LayoutParams.MATCH_PARENT, dp(1),
                 0, dp(6), 0, dp(6)));
 
         TextView[] totalLbl = new TextView[3];
-        View rowTotal = resultRow("Итого (соль + сахар)", 3, 18, false, totalLbl, 0);
+        View rowTotal = resultRow("Итого смесь", 3, 18, false, totalLbl, 0);
         resultCard.addView(rowTotal);
 
         col.addView(resultCard, mlp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, dp(12)));
         animated.add(resultCard);
 
-        TextView footer = tv("2% соли и 1% сахара от веса продукта", 12, theme.dim);
+        TextView footer = tv("2% соли и 1% сахара от веса продукта, специи по процентам выше", 12, theme.dim);
         footer.setGravity(Gravity.CENTER);
         col.addView(footer, mlp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, dp(4), 0, 0));
@@ -493,7 +615,15 @@ public class MainActivity extends Activity {
             nitrite = salt / 2.0;
             table = salt / 2.0;
         }
+        double[] spiceG = new double[3];
         double total = salt + sugar;
+        for (int i = 0; i < 3; i++) {
+            spiceG[i] = g * spicePct[i] / 100.0;
+            total += spiceG[i];
+            if (spiceResultLbl[i] != null) {
+                spiceResultLbl[i].setText(SPICES[i] + " · " + num(spicePct[i], 2) + "%");
+            }
+        }
 
         rowNitrite.setVisibility(saltIdx == SALT_TABLE ? View.GONE : View.VISIBLE);
         rowTable.setVisibility(saltIdx == SALT_NITRITE ? View.GONE : View.VISIBLE);
@@ -522,6 +652,9 @@ public class MainActivity extends Activity {
         setValue(1, ok ? table : -1, animate);
         setValue(2, ok ? sugar : -1, animate);
         setValue(3, ok ? total : -1, animate);
+        for (int i = 0; i < 3; i++) {
+            setValue(4 + i, ok ? spiceG[i] : -1, animate);
+        }
     }
 
     private void setValue(int k, double target, boolean animate) {
